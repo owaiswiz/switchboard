@@ -186,7 +186,8 @@ const LOOK = {
   shell:['term','Terminal','--muted'],
 };
 const NEEDS = new Set(['permission','question','review','heads_up']);
-const LOGINS = [['~/.claude','simplero.com','brief'],['~/.claude-ccl','corre.li','person'],['~/.claude-ccm','correli.me','star']];
+const DEFAULT_LOGINS = [['~/.claude','simplero.com','brief'],['~/.claude-ccl','corre.li','person'],['~/.claude-ccm','correli.me','star']];
+const loginRows = () => data?.logins?.length ? data.logins.map(l => [l.d, l.n, l.ic]) : DEFAULT_LOGINS;
 const stateOf = s => (s.u && NEEDS.has(s.st)) ? 'urgent' : (s.st || 'info');
 const ago = t => { if (!t) return ''; const d = Math.max(0, Date.now()/1000 - t); return d < 60 ? 'just now' : d < 3600 ? Math.round(d/60) + 'm ago' : d < 86400 ? Math.round(d/3600) + 'h ago' : Math.round(d/86400) + 'd ago'; };
 
@@ -388,7 +389,7 @@ function render(){
     const st = stateOf(s), L = LOOK[st] || LOOK.info, needs = st === 'urgent' || NEEDS.has(st);
     const step = st === 'working' ? (s.wl || 'Working…') : (s.ns || 'Nothing needs you here.');
     const reps = (s.rp || []).filter(r => r && r[1]).slice(0, 3);
-    const login = LOGINS.find(l => l[0] === s.ld) || [s.ld, s.lg, 'person'];
+    const login = loginRows().find(l => l[0] === s.ld) || [s.ld, s.lg, 'person'];
     b.className = needs ? 'needs' : '';
     // Row 2: what needs you, else what the session works on (a model reads the conversation).
     const row2 = needs

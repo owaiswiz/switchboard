@@ -1216,6 +1216,7 @@ final class Switchboard {
             "lfull": fullLogins, "lroom": loginWithRoom ?? NSNull(),
             // Move all to: per login, how many of its sessions wait to move to another login.
             "lmw": Dictionary(uniqueKeysWithValues: SBLogins.dirs.map { ($0, loginMovesWaiting(from: $0)) }),
+            "logins": SBLogins.all.map { ["d": $0.dir, "n": SBLogins.short($0.dir), "ic": $0.icon] },
         ]
         let vanished = sess.filter { !$0.isOpen && $0.parked != true && $0.closed_reason == "vanished" }
         if let newest = vanished.compactMap(\.closed_at).max() {
@@ -1353,11 +1354,12 @@ final class Switchboard {
     /// The default login (~/.claude) runs without CLAUDE_CONFIG_DIR, even when the app
     /// itself was started with one.
     static func claudeLaunch(_ loginDir: String?) -> String {
-        let unsetLogin = (loginDir ?? "~/.claude") == "~/.claude" ? "-u CLAUDE_CONFIG_DIR " : ""
+        let unsetLogin = SBLogins.configDir(loginDir) == "~/.claude" ? "-u CLAUDE_CONFIG_DIR " : ""
+        let unsetToken = SBLogins.token(loginDir) == nil ? "-u CLAUDE_CODE_OAUTH_TOKEN " : ""
         if let fake = ProcessInfo.processInfo.environment["SWITCHBOARD_CLAUDE"], !fake.isEmpty { return "env \(unsetLogin)\(fake)" }
         let sync = SBPaths.home + "/.local/bin/sync-claude-mcp"
         let pre = FileManager.default.fileExists(atPath: sync) ? shellQuote(sync) + " >/dev/null 2>&1; " : ""
-        return pre + "env \(unsetLogin)-u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_ENTRYPOINT claude"
+        return pre + "env \(unsetLogin)\(unsetToken)-u ANTHROPIC_API_KEY -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_ENTRYPOINT claude"
     }
 
     static func shellQuote(_ s: String) -> String {
@@ -1395,8 +1397,7 @@ final class Switchboard {
     /// `owner`: the session's id for simplero-slot (SWITCHBOARD_SESSION); a new one for a new session.
     private func openAgentTerminal(cwd: String?, command: String, loginDir: String?, focus: Bool,
                                    split: Bool = false, tabOf: String? = nil, owner: String? = nil) -> String? {
-        var env: [String: String] = [:]
-        if let d = loginDir, d != "~/.claude" { env["CLAUDE_CONFIG_DIR"] = SBPaths.expand(d) }
+        var env = loginDir.map { SBLogins.env($0) } ?? [:]
         let owner = owner ?? UUID().uuidString.lowercased()
         env["SWITCHBOARD_SESSION"] = owner
         let folder = SBPaths.expand(cwd ?? Self.defaultFolder)

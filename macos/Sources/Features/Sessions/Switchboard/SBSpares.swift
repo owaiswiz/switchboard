@@ -159,7 +159,8 @@ final class SBSpares {
         var config = Ghostty.SurfaceConfiguration()
         config.workingDirectory = folder
         config.initialInput = Switchboard.claudeLaunch(login) + " --dangerously-skip-permissions\n"
-        if login != "~/.claude" { config.environmentVariables = ["CLAUDE_CONFIG_DIR": SBPaths.expand(login)] }
+        let loginEnv = SBLogins.env(login)
+        if !loginEnv.isEmpty { config.environmentVariables = loginEnv }
         let c = TerminalController(app, withBaseConfig: config)
         c.sessionsSpare = true   // before the window exists: nothing may take it for a session
         SessionSwitchLog.did("a spare Claude was made")

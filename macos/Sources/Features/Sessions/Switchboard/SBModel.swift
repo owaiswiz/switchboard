@@ -30,11 +30,63 @@ enum SBPaths {
     static func expand(_ p: String) -> String { p.hasPrefix("~") ? home + p.dropFirst(1) : p }
 }
 
-/// The three Claude logins (config folders).
+/// The Claude logins. Each has a config folder, or a `claude setup-token` token that runs
+/// on the default folder (~/.claude) the way Paseo runs extra accounts. The list comes from
+/// ~/.config/switchboard/logins.json, read at launch:
+///   [{"dir": "~/.claude", "name": "main", "icon": "brief"},
+///    {"dir": "~/.claude-calvin", "name": "calvin", "token": "sk-ant-oat01-…"}]
+/// With a token, "dir" is only the login's id: no folder needs to exist.
 enum SBLogins {
-    static let dirs = ["~/.claude", "~/.claude-ccl", "~/.claude-ccm"]
+    struct Login {
+        let dir: String
+        let name: String?
+        let icon: String
+        let token: String?
+    }
+
+    static let file = SBPaths.home + "/.config/switchboard/logins.json"
+    static let all: [Login] = load()
+    static var dirs: [String] { all.map(\.dir) }
     private static var cache: [String: String] = [:]
     private static let lock = NSLock()
+
+    private static func load() -> [Login] {
+        let defaults = [
+            Login(dir: "~/.claude", name: nil, icon: "brief", token: nil),
+            Login(dir: "~/.claude-ccl", name: nil, icon: "person", token: nil),
+            Login(dir: "~/.claude-ccm", name: nil, icon: "star", token: nil),
+        ]
+        guard let data = FileManager.default.contents(atPath: file),
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return defaults }
+        let list = rows.compactMap { r -> Login? in
+            guard let d = r["dir"] as? String, !d.isEmpty else { return nil }
+            return Login(dir: norm(d), name: r["name"] as? String, icon: r["icon"] as? String ?? "person",
+                         token: (r["token"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+        }
+        return list.isEmpty ? defaults : list
+    }
+
+    static func login(_ dir: String?) -> Login? { all.first { $0.dir == norm(dir) } }
+    static func token(_ dir: String?) -> String? { login(dir)?.token }
+    static func icon(_ dir: String?) -> String { login(dir)?.icon ?? "person" }
+
+    /// The folder Claude Code reads and writes for this login.
+    static func configDir(_ dir: String?) -> String { token(dir) != nil ? "~/.claude" : norm(dir) }
+
+    /// The variables a Claude on this login runs with.
+    static func env(_ dir: String?) -> [String: String] {
+        var out: [String: String] = [:]
+        let config = configDir(dir)
+        if config != "~/.claude" { out["CLAUDE_CONFIG_DIR"] = SBPaths.expand(config) }
+        if let t = token(dir) { out["CLAUDE_CODE_OAUTH_TOKEN"] = t }
+        return out
+    }
+
+    /// The login a running Claude uses, from its environment.
+    static func of(_ env: [String: String]) -> String {
+        if let t = env["CLAUDE_CODE_OAUTH_TOKEN"], !t.isEmpty, let l = all.first(where: { $0.token == t }) { return l.dir }
+        return norm(env["CLAUDE_CONFIG_DIR"])
+    }
 
     static func norm(_ configDir: String?) -> String {
         guard let d = configDir, !d.isEmpty else { return "~/.claude" }
@@ -47,6 +99,10 @@ enum SBLogins {
     static func email(_ dir: String) -> String {
         lock.lock(); defer { lock.unlock() }
         if let hit = cache[dir] { return hit }
+        if token(dir) != nil {
+            cache[dir] = login(dir)?.name ?? dir
+            return cache[dir]!
+        }
         let path = dir == "~/.claude" ? SBPaths.home + "/.claude.json" : SBPaths.expand(dir) + "/.claude.json"
         var email: String?
         if let data = FileManager.default.contents(atPath: path),
@@ -60,6 +116,7 @@ enum SBLogins {
 
     /// simplero.com, corre.li, correli.me.
     static func short(_ dir: String?) -> String {
+        if let name = login(dir)?.name, !name.isEmpty { return name }
         let e = email(dir ?? "~/.claude")
         guard let at = e.firstIndex(of: "@") else { return e }
         return String(e[e.index(after: at)...])
@@ -68,7 +125,7 @@ enum SBLogins {
     /// Claude account id → login folder.
     static func byAccount() -> [String: String] {
         var out: [String: String] = [:]
-        for d in dirs {
+        for d in dirs where token(d) == nil {
             let f = d == "~/.claude" ? SBPaths.home + "/.claude.json" : SBPaths.expand(d) + "/.claude.json"
             if let data = FileManager.default.contents(atPath: f),
                let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

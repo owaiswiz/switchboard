@@ -116,7 +116,7 @@ enum SBClaudeApp {
             guard let sid = ids.compactMap({ $0 }).first(where: { sessions[$0] != nil }), let s = sessions[sid],
                   taken.insert(sid).inserted else { continue }
             let t = SBBackground.transcript(sid)
-            out.append(SBBackground.Agent(pid: Int(pid), kind: "claude", tty: "app:\(pid)", loginDir: s.loginDir ?? configDir,
+            out.append(SBBackground.Agent(pid: Int(pid), kind: "claude", tty: "app:\(pid)", loginDir: s.loginDir ?? SBLogins.of(env),
                                           sid: sid, cwd: SBProcesses.cwd(pid) ?? s.cwd, branch: nil,
                                           transcriptTitle: s.title.isEmpty ? t.title : s.title, transcriptMtime: t.mtime,
                                           inClaudeApp: true))

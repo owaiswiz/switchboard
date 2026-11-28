@@ -402,8 +402,12 @@ const NEEDS = new Set(['permission','question','review','heads_up','wrong_login'
 // Pinned sessions stay in the Pinned row: never in the lists or the counts.
 const isPin = s => s.pn != null;
 const LOGIN_ICON = {'simplero.com':'brief','corre.li':'person','correli.me':'star'};
+const DEFAULT_LOGINS = [{d:'~/.claude',n:'simplero.com',ic:'brief'},{d:'~/.claude-ccl',n:'corre.li',ic:'person'},{d:'~/.claude-ccm',n:'correli.me',ic:'star'}];
+const loginList = () => data?.logins?.length ? data.logins : DEFAULT_LOGINS;
+const loginDirs = () => loginList().map(l => l.d);
+const iconOfLogin = n => loginList().find(l => l.n === n)?.ic || LOGIN_ICON[n] || 'person';
 // Codex, Grok and Antigravity show their own name where a Claude session shows its login.
-const loginIcon = s => s.a && s.a !== 'claude' ? 'term' : LOGIN_ICON[s.lg] || 'person';
+const loginIcon = s => s.a && s.a !== 'claude' ? 'term' : iconOfLogin(s.lg);
 const stateOf = s => (s.u && NEEDS.has(s.st)) ? 'urgent' : (s.st || 'info');
 const needsYou = s => { const st = stateOf(s); return st === 'urgent' || NEEDS.has(st); };
 // The agent finished what you asked: Done, Answered, or a message you marked as handled.
@@ -973,7 +977,7 @@ function idHitHTML(){
   const short = idHit.id.slice(0, 8);
   if (idHit.missing) return `<div class="idhit"><div class="t">No conversation ${esc(short)}… on this Mac</div>
     <div class="m">Claude keeps conversations in ~/.claude/projects. This id is not there.</div></div>`;
-  const logins = [['~/.claude','simplero.com'],['~/.claude-ccl','corre.li'],['~/.claude-ccm','correli.me']];
+  const logins = loginList().map(l => [l.d, l.n]);
   const btns = idHit.open
     ? `<button class="newbtn" data-resume="${esc(idHit.id)}" data-login="">Go to it</button>`
     : `<span class="lbl">Resume with</span>` + logins.map(([d, n]) => {
@@ -1127,7 +1131,7 @@ function subHTML(d){
   graph += '</svg>';
   const rs = u.rs || [], full = rs.filter(r => (r[3] || 'week') === 'week').length;
   // Almost out (98%): Switchboard moves its sessions to the login with room (lroom).
-  const out = (data.lfull || []).includes(d), room = LOGINS.includes(data.lroom) ? data.lroom : null;
+  const out = (data.lfull || []).includes(d), room = loginDirs().includes(data.lroom) ? data.lroom : null;
   const tip = [used == null ? `${name}: usage not known yet.` : `${name}: ${used}% of this week used${reset ? ', resets in ' + inT(reset) : ''}.`,
     ...(u.h5 && u.h5.p != null ? [`${u.h5.p}% of the 5-hour window used.`] : []),
     ...resetLines(rs),
@@ -1152,7 +1156,7 @@ function renderNow(){
   // Not while the mouse button is down: a row rebuilt under the mouse loses the click.
   if (drag || pressing){ renderLater = true; return; }
   $('#newbtns').innerHTML = `<button class="newbtn big" data-new="" aria-pressed="${nf.open}" title="New Claude session (⌘N): pick the folder and the login. A first message, files and a name are optional. ⌥⌘N: a plain shell."><span class="plus">+</span>New session</button>`
-    + `<span id="subs">${LOGINS.map(subHTML).join('')}</span>`;
+    + `<span id="subs">${loginDirs().map(subHTML).join('')}</span>`;
   if (nf.open) nfStatus();
   seg('#colseg', [[1,'1'],[2,'2']], cols, v => { cols = v; store.set('cols', v); render(); });
   renderPins();
@@ -1198,7 +1202,6 @@ function renderNow(){
 // "+ login" opens this form under the buttons. Enter starts the session (with the login's
 // spare Claude it is there at once) and puts the keyboard in it. Empty is fine: Enter alone
 // just starts Claude. Esc closes; what you wrote stays for next time.
-const LOGINS = ['~/.claude','~/.claude-ccl','~/.claude-ccm'];
 // The login is remembered: you often use up one subscription before the next.
 const nf = {open: false, agent: 'claude', login: null, machine: '', files: [], sent: null};
 // Claude, or another agent on this Mac, started like your shell aliases (cdx, gg): no approval prompts.
@@ -1215,12 +1218,11 @@ const machineList = () => (data && data.machines) || [];
 const lastMachine = () => { const m = store.get('newMachine', ''); return machineList().some(x => x.n === m) ? m : ''; };
 // The login you used last, unless it is almost out: then the one Switchboard moves sessions to.
 const lastLogin = () => {
-  const l0 = store.get('newLogin', '~/.claude'), l = LOGINS.includes(l0) ? l0 : '~/.claude';
-  return (data?.lfull || []).includes(l) && LOGINS.includes(data?.lroom) ? data.lroom : l;
+  const l0 = store.get('newLogin', '~/.claude'), l = loginDirs().includes(l0) ? l0 : '~/.claude';
+  return (data?.lfull || []).includes(l) && loginDirs().includes(data?.lroom) ? data.lroom : l;
 };
 const nfMsg = $('#nfmsg'), nfName = $('#nfname');
-const LOGIN_NAMES = {'~/.claude':'simplero.com','~/.claude-ccl':'corre.li','~/.claude-ccm':'correli.me'};
-const loginName = d => data?.spares?.[d]?.lg || LOGIN_NAMES[d] || d;
+const loginName = d => data?.spares?.[d]?.lg || loginList().find(l => l.d === d)?.n || d;
 const baseName = p => p.split('/').filter(Boolean).pop() || p;
 
 function nfStatus(){
@@ -1231,8 +1233,8 @@ function nfStatus(){
     `<button class="newbtn" data-nf="agent" data-agent="${a}" aria-pressed="${nf.agent === a}" title="${a === 'claude' ? 'Claude Code' : `${n}, with no approval prompts (like your shell alias).`}">${esc(n)}${nf.agent === a ? ' ' + ic('check', 10, 2.8) : ''}</button>`).join('');
   $('#nfloginrow').hidden = other;
   $('#dirbtn').innerHTML = `${ic('folder',12,2.2)}<span class="mono">${esc(newCwd)}</span>${ic('chev',9,2.6)}`;
-  $('#nflogins').innerHTML = LOGINS.map(d => { const n = loginName(d);
-    return `<button class="newbtn" data-nf="login" data-login="${d}" aria-pressed="${nf.login === d}" title="Start it with the ${esc(n)} login">${ic(LOGIN_ICON[n] || 'person', 11, 2.2)}${esc(n)}${nf.login === d ? ' ' + ic('check', 10, 2.8) : ''}</button>`; }).join('');
+  $('#nflogins').innerHTML = loginDirs().map(d => { const n = loginName(d);
+    return `<button class="newbtn" data-nf="login" data-login="${d}" aria-pressed="${nf.login === d}" title="Start it with the ${esc(n)} login">${ic(iconOfLogin(n), 11, 2.2)}${esc(n)}${nf.login === d ? ' ' + ic('check', 10, 2.8) : ''}</button>`; }).join('');
   const ms = machineList();
   if (nf.machine && !ms.some(x => x.n === nf.machine)) nf.machine = '';
   $('#nfmachrow').hidden = !ms.length;

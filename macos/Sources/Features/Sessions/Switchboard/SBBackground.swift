@@ -62,9 +62,9 @@ enum SBBackground {
         var out: [Agent] = []
         for (tty, p) in best {
             let pid = Int(p.pid)
-            let loginDir = SBLogins.norm(p.env["CLAUDE_CONFIG_DIR"])
+            let loginDir = SBLogins.of(p.env)
             let argSid = sessionIDArgument(kind: p.kind, p.args)
-            let fileSid = p.kind == "claude" ? claudeSessionFile(loginDir, pid) : p.kind == "agy" ? SBProcesses.agyConversation(p.pid) : nil
+            let fileSid = p.kind == "claude" ? claudeSessionFile(SBLogins.norm(p.env["CLAUDE_CONFIG_DIR"]), pid) : p.kind == "agy" ? SBProcesses.agyConversation(p.pid) : nil
             let sid = fileSid ?? argSid
             lock.lock()
             var slow = slowCache[pid]
@@ -120,8 +120,8 @@ enum SBBackground {
         }
         return best.compactMap { dev, p in
             let pid = Int(p.pid)
-            let loginDir = SBLogins.norm(p.env["CLAUDE_CONFIG_DIR"])
-            let fileSid = p.kind == "claude" ? claudeSessionFile(loginDir, pid) : p.kind == "agy" ? SBProcesses.agyConversation(p.pid) : nil
+            let loginDir = SBLogins.of(p.env)
+            let fileSid = p.kind == "claude" ? claudeSessionFile(SBLogins.norm(p.env["CLAUDE_CONFIG_DIR"]), pid) : p.kind == "agy" ? SBProcesses.agyConversation(p.pid) : nil
             guard let sid = fileSid ?? sessionIDArgument(kind: p.kind, p.args) else { return nil }
             let t: (title: String?, mtime: Double?) = p.kind == "claude" ? transcript(sid) : (nil, nil)
             return Agent(pid: pid, kind: p.kind, tty: "dev:\(dev)", loginDir: loginDir, sid: sid, cwd: SBProcesses.cwd(p.pid),
@@ -234,7 +234,7 @@ enum SBBackground {
         var seen = Set<String>()
         var out: [String] = []
         for d in SBLogins.dirs {
-            let p = (SBPaths.expand(d) + "/projects" as NSString).resolvingSymlinksInPath
+            let p = (SBPaths.expand(SBLogins.configDir(d)) + "/projects" as NSString).resolvingSymlinksInPath
             if seen.insert(p).inserted { out.append(p) }
         }
         return out
@@ -479,8 +479,8 @@ enum SBBackground {
         let env = ProcessInfo.processInfo.environment
         let claude = env["SWITCHBOARD_OWN_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? SBPaths.home + "/.local/bin/claude"
         for login in ownLogins() {
-            var e = toolEnv(dropping: ["CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY"])
-            if login != "~/.claude" { e["CLAUDE_CONFIG_DIR"] = SBPaths.expand(login) }
+            let e = toolEnv(dropping: ["CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"])
+                .merging(SBLogins.env(login)) { $1 }
             guard let r = run(claude, ["-p", "--model", model, "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config"],
                               input: input, env: e, timeout: timeout) else { return nil }
             let low = r.out.lowercased()
@@ -503,12 +503,16 @@ enum SBBackground {
         return "Claude Code-credentials-" + hash.prefix(8)
     }
 
+    static func keychainToken(_ loginDir: String) -> String? {
+        guard let r = run("/usr/bin/security", ["find-generic-password", "-s", keychainService(loginDir), "-w"], timeout: 5),
+              let j = try? JSONSerialization.jsonObject(with: Data(SBScreen.strip(r.out).utf8)) as? [String: Any] else { return nil }
+        return (j["claudeAiOauth"] as? [String: Any])?["accessToken"] as? String
+    }
+
     /// Plan usage of one login ({"h5": {"p", "r"}, "wk": {"p", "r"}}), read with the token
     /// Claude Code keeps in the keychain. Never refreshes the token: Claude Code does that.
     static func fetchUsage(_ loginDir: String) -> [String: Any]? {
-        guard let r = run("/usr/bin/security", ["find-generic-password", "-s", keychainService(loginDir), "-w"], timeout: 5),
-              let j = try? JSONSerialization.jsonObject(with: Data(SBScreen.strip(r.out).utf8)) as? [String: Any],
-              let token = (j["claudeAiOauth"] as? [String: Any])?["accessToken"] as? String else { return nil }
+        guard let token = SBLogins.token(loginDir) ?? keychainToken(loginDir) else { return nil }
         // cedar_ember: the limit resets the account has left. Only Claude Code's own client
         // name gets them (another name gets "ineligible: surface").
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage?cedar_ember=1")!)
